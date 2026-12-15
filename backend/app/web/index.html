@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LinkedIn H1B Job Classifier</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen" x-data="jobApp()" x-init="init()">
+  <div class="max-w-6xl mx-auto px-4 py-6">
+    <!-- Header -->
+    <div class="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-6">
+      <div>
+        <h1 class="text-2xl font-bold text-white">LinkedIn H1B Job Alert</h1>
+        <p class="text-sm text-slate-400">Private Raspberry Pi Agent • Groq / OpenAI-Compatible Classifier</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button @click="tab='jobs'" :class="tab==='jobs' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'" class="px-3 py-1.5 rounded-lg text-sm font-medium">Jobs</button>
+        <button @click="tab='config'" :class="tab==='config' ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'" class="px-3 py-1.5 rounded-lg text-sm font-medium">Config & Profiles</button>
+        <button @click="triggerScan()" :disabled="scanning" class="px-3 py-1.5 rounded-lg text-sm font-medium bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50">
+          <span x-text="scanning ? 'Scanning...' : 'Scan Now'"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- API Key Prompt if needed -->
+    <div x-show="needsAuth" class="bg-slate-900 border border-amber-500/40 rounded-xl p-4 mb-6">
+      <p class="text-sm text-amber-300 mb-2 font-medium">Enter your API Key (<code>API_KEY</code> from <code>.env</code>)</p>
+      <div class="flex gap-2">
+        <input type="password" x-model="apiKey" placeholder="X-API-Key" class="flex-1 bg-slate-800 border border-slate-700 rounded-lg px-3 py-1.5 text-sm" />
+        <button @click="saveApiKey()" class="bg-indigo-600 px-4 py-1.5 rounded-lg text-sm font-medium">Connect</button>
+      </div>
+    </div>
+
+    <!-- Session / Challenge Banner -->
+    <div x-show="session.status === 'CHALLENGE_REQUIRED' || session.status === 'UNINITIALIZED'" class="bg-amber-950/60 border border-amber-500/50 rounded-xl p-4 mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="font-semibold text-amber-300" x-text="'LinkedIn Session: ' + session.status"></p>
+        <p class="text-sm text-amber-100/80" x-text="session.message"></p>
+      </div>
+      <div class="flex gap-2">
+        <button @click="openNoVnc()" class="bg-amber-600 hover:bg-amber-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium">Open noVNC Browser</button>
+        <button @click="resumeSession()" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium">Resume Scanning</button>
+      </div>
+    </div>
+
+    <!-- JOBS TAB -->
+    <div x-show="tab==='jobs'">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+        <div class="flex gap-2">
+          <template x-for="f in ['ALL','GREEN','AMBER','RED']" :key="f">
+            <button @click="filterStatus=f; loadJobs()"
+              :class="filterStatus===f ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300'"
+              class="px-3 py-1 rounded-full text-xs font-semibold" x-text="f"></button>
+          </template>
+        </div>
+        <input type="text" x-model="searchQuery" @input.debounce.300ms="loadJobs()" placeholder="Filter title or company..." class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-sm w-64" />
+      </div>
+
+      <div class="space-y-3">
+        <template x-for="job in jobs" :key="job.job_id">
+          <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded text-xs font-bold"
+                    :class="{
+                      'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40': job.visa_classification.status==='GREEN',
+                      'bg-amber-500/20 text-amber-300 border border-amber-500/40': job.visa_classification.status==='AMBER',
+                      'bg-rose-500/20 text-rose-300 border border-rose-500/40': job.visa_classification.status==='RED',
+                      'bg-slate-700 text-slate-300': job.visa_classification.status==='CLASSIFICATION_PENDING'
+                    }"
+                    x-text="job.visa_classification.status"></span>
+                  <h2 class="text-lg font-semibold text-white" x-text="job.title"></h2>
+                </div>
+                <p class="text-sm text-slate-400 mt-0.5" x-text="job.company + ' • ' + job.location"></p>
+              </div>
+              <a :href="job.job_url" target="_blank" class="bg-slate-800 hover:bg-slate-700 text-indigo-300 px-3 py-1.5 rounded-lg text-xs font-medium">Open in LinkedIn ↗</a>
+            </div>
+            <p class="text-sm text-slate-300 mt-3" x-text="job.visa_classification.reason"></p>
+            <template x-if="job.visa_classification.evidence_quote">
+              <blockquote class="mt-2 border-l-2 border-indigo-500 pl-3 text-xs italic text-slate-400" x-text="'“' + job.visa_classification.evidence_quote + '”'"></blockquote>
+            </template>
+          </div>
+        </template>
+        <p x-show="jobs.length === 0" class="text-slate-500 text-sm text-center py-10">No jobs found for this filter yet.</p>
+      </div>
+    </div>
+
+    <!-- CONFIG TAB -->
+    <div x-show="tab==='config'" class="grid md:grid-cols-2 gap-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h2 class="text-lg font-semibold">LLM & Scanner Settings</h2>
+        <label class="block text-xs text-slate-400">OpenAI-Compatible Base URL
+          <input x-model="config.llm_base_url" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+        </label>
+        <label class="block text-xs text-slate-400">Model Name
+          <input x-model="config.llm_model" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+        </label>
+        <label class="block text-xs text-slate-400">API Key (leave blank to keep existing)
+          <input type="password" x-model="config.llm_api_key" placeholder="gsk_..." class="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+        </label>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block text-xs text-slate-400">Scan Interval (min)
+            <input type="number" x-model.number="config.scan_interval_minutes" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+          </label>
+          <label class="block text-xs text-slate-400">Max Jobs / Scan
+            <input type="number" x-model.number="config.max_jobs_per_scan" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+          </label>
+        </div>
+        <label class="block text-xs text-slate-400">Webhook URL (optional ntfy.sh / Discord)
+          <input x-model="config.notify_webhook_url" placeholder="https://ntfy.sh/my-h1b-alerts" class="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+        </label>
+        <button @click="saveConfig()" class="bg-indigo-600 hover:bg-indigo-500 px-4 py-2 rounded-lg text-sm font-medium">Save Settings</button>
+      </div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <h2 class="text-lg font-semibold">Search Profiles</h2>
+        <div class="space-y-2">
+          <template x-for="p in profiles" :key="p.id">
+            <div class="flex items-center justify-between bg-slate-800/70 rounded-lg px-3 py-2 text-sm">
+              <div>
+                <p class="font-medium" x-text="p.name"></p>
+                <p class="text-xs text-slate-400" x-text="p.keywords + ' • ' + p.location"></p>
+              </div>
+              <button @click="deleteProfile(p.id)" class="text-rose-400 text-xs hover:underline">Delete</button>
+            </div>
+          </template>
+        </div>
+        <div class="border-t border-slate-800 pt-3 space-y-2">
+          <input x-model="newProfile.name" placeholder="Profile name (e.g. Dallas Backend)" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+          <input x-model="newProfile.keywords" placeholder="Keywords (e.g. Java Python Engineer)" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+          <input x-model="newProfile.location" placeholder="Location" class="w-full bg-slate-800 border border-slate-700 rounded px-3 py-1.5 text-sm" />
+          <button @click="addProfile()" class="bg-emerald-600 hover:bg-emerald-500 px-4 py-1.5 rounded-lg text-sm font-medium">Add Search Profile</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function jobApp() {
+      return {
+        tab: 'jobs',
+        apiKey: localStorage.getItem('h1b_api_key') || '',
+        needsAuth: false,
+        jobs: [],
+        profiles: [],
+        config: {},
+        session: { status: 'ACTIVE', message: '' },
+        filterStatus: 'ALL',
+        searchQuery: '',
+        scanning: false,
+        newProfile: { name: '', keywords: '', location: 'Dallas, Texas, United States', work_modes: ['onsite','hybrid','remote'], experience_levels: ['associate','mid_senior'], posted_within_hours: 24, enabled: true },
+
+        async api(path, opts = {}) {
+          const res = await fetch(path, {
+            ...opts,
+            headers: { 'Content-Type': 'application/json', 'X-API-Key': this.apiKey, ...(opts.headers || {}) }
+          });
+          if (res.status === 401) { this.needsAuth = true; throw new Error('Unauthorized'); }
+          this.needsAuth = false;
+          return res.json();
+        },
+
+        async init() {
+          await Promise.all([this.loadJobs(), this.loadSession(), this.loadConfig(), this.loadProfiles()]).catch(() => {});
+        },
+
+        saveApiKey() { localStorage.setItem('h1b_api_key', this.apiKey); this.init(); },
+
+        async loadJobs() {
+          const params = new URLSearchParams();
+          if (this.filterStatus !== 'ALL') params.set('visa_status', this.filterStatus);
+          if (this.searchQuery) params.set('search', this.searchQuery);
+          this.jobs = await this.api('/api/jobs?' + params.toString());
+        },
+
+        async loadSession() { this.session = await this.api('/api/session/status'); },
+        async loadConfig() { this.config = await this.api('/api/config'); },
+        async loadProfiles() { this.profiles = await this.api('/api/search-profiles'); },
+
+        async saveConfig() {
+          await this.api('/api/config', { method: 'PUT', body: JSON.stringify(this.config) });
+          alert('Settings saved!');
+        },
+
+        async addProfile() {
+          await this.api('/api/search-profiles', { method: 'POST', body: JSON.stringify(this.newProfile) });
+          this.newProfile.name = ''; this.newProfile.keywords = '';
+          await this.loadProfiles();
+        },
+
+        async deleteProfile(id) {
+          await this.api('/api/search-profiles/' + id, { method: 'DELETE' });
+          await this.loadProfiles();
+        },
+
+        async triggerScan() {
+          this.scanning = true;
+          try { await this.api('/api/agent/run', { method: 'POST' }); }
+          finally { setTimeout(() => { this.scanning = false; this.loadJobs(); this.loadSession(); }, 2000); }
+        },
+
+        async openNoVnc() {
+          const res = await this.api('/api/session/open-browser', { method: 'POST' });
+          window.open(res.novnc_url || this.config.novnc_url, '_blank');
+        },
+
+        async resumeSession() {
+          this.session = await this.api('/api/session/resume', { method: 'POST' });
+        }
+      };
+    }
+  </script>
+</body>
+</html>

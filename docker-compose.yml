@@ -1,0 +1,14 @@
+services:
+  job-alert:
+    build: .
+    container_name: linkedin-h1b-alert
+    restart: unless-stopped
+    ports:
+      - "8000:8000"   # FastAPI + Web Dashboard
+      - "6080:6080"   # Private noVNC browser for login / "Are you a Human?" checks
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./browser_profile:/app/browser_profile
+    shm_size: "512m"
